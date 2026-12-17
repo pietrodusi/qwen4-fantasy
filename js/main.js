@@ -161,7 +161,10 @@ function boot() {
 //   (a) shader compiled — the onShaderError override above already reported;
 //   (b) at least one triangle drawn;
 //   (c) image is neither black nor blown out;
-//   (d) shadow radius matches the Schwarzschild theory angle.
+//   (d) shadow radius matches the Schwarzschild theory angle;
+//   (e) Doppler asymmetry — left half of the frame brighter than right
+//       (prograde disk), gated on |ĉ·ŷ| ≤ 0.5 (face-on views have no
+//       left/right asymmetry; task-5 ledger ruling).
 function runSelfTest() {
   if (shaderError) return; // failure already reported by the override
 
@@ -268,6 +271,35 @@ function runSelfTest() {
     return;
   }
 
+  // (e) Doppler asymmetry: with the pinned prograde convention the
+  // approaching (D⁴-beamed) side must sit on the image LEFT. Face-on views
+  // (|ĉ·ŷ| > 0.5) have β·n̂ ≈ 0 and no left/right asymmetry — skipped there.
+  let eNote;
+  if (Math.abs(camera.position.y / dCam) > 0.5) {
+    eNote = 'e:skipped(face-on)';
+  } else {
+    let lS = 0;
+    let rS = 0;
+    const half = Math.floor(w / 2);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (x < half) lS += lum[y * w + x];
+        else rS += lum[y * w + x];
+      }
+    }
+    const left = lS / (half * h);
+    const right = rS / ((w - half) * h);
+    const ratio = left / right;
+    if (ratio < 1.25) {
+      reportSelfTest(
+        `SELFTEST:FAIL doppler L/R=${ratio.toFixed(2)} < 1.25 ` +
+          `(left=${left.toFixed(4)} right=${right.toFixed(4)})`
+      );
+      return;
+    }
+    eNote = `e:left/right=${ratio.toFixed(2)}`;
+  }
+
   // Plan task-4 step-4 metrics, computed on the true drawing buffer (no
   // window-screenshot strips, exact image center): center-disk mean + 16-bin
   // radial profile, same definitions as tools/pngstats.mjs. Gate-worthy: they
@@ -297,7 +329,7 @@ function runSelfTest() {
 
   reportSelfTest(
     `SELFTEST:PASS tris=${tris} meanLum=${mean.toFixed(4)} maxLum=${max.toFixed(4)} ` +
-      `c=${(cN > 0 ? cS / cN : 0).toFixed(4)} r=[${bins.join(',')}] buf=${w}x${h} ${dNote}`
+      `c=${(cN > 0 ? cS / cN : 0).toFixed(4)} r=[${bins.join(',')}] buf=${w}x${h} ${dNote} ${eNote}`
   );
 }
 

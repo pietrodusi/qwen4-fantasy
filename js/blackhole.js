@@ -1,7 +1,7 @@
 // Black hole lensing shader — per-pixel null-geodesic integration in
 // Schwarzschild spacetime (M = 1), procedural starfield, physically black
-// shadow. No accretion disk yet (task 5 adds it): captured photons render
-// black.
+// shadow, Shakura–Sunyaev accretion disk with Doppler beaming (task 5).
+// Captured photons render black, plus any disk emission in front of them.
 //
 // The GLSL below mirrors js/geodesic.js — same acceleration (−3·L²·p/r⁵,
 // r floored at 0.75), same adaptive step rule, same kick-drift-kick
@@ -142,20 +142,25 @@ float vnoise(vec3 p) {
   return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
 }
 
+// Plain 4-octave value-noise fbm, range ≈ [0, 0.94].
+float fbm4(vec3 x) {
+  float n = 0.0;
+  float a = 0.5;
+  for (int o = 0; o < 4; o++) {
+    n += a * vnoise(x);
+    x *= 2.03;
+    a *= 0.5;
+  }
+  return n;
+}
+
 // 4-octave fbm over dir·2.5, modulated by a galactic band. Peak ≈ 0.03
 // linear, band-averaged mean ≈ 0.003 — total nebula contribution to mean
 // luminance stays far below the 0.02 budget.
 vec3 nebula(vec3 dir) {
   const vec3 bandNormal = normalize(vec3(0.3, 0.85, -0.4));
   float band = exp(-pow(dot(dir, bandNormal) * 5.0, 2.0));
-  float n = 0.0;
-  float a = 0.5;
-  vec3 x = dir * 2.5;
-  for (int o = 0; o < 4; o++) {
-    n += a * vnoise(x);
-    x *= 2.03;
-    a *= 0.5;
-  }
+  float n = fbm4(dir * 2.5);
   vec3 tint = mix(vec3(0.35, 0.45, 0.75), vec3(0.75, 0.5, 0.35), n);
   return tint * band * n * 0.03;
 }
@@ -169,6 +174,60 @@ vec3 starfield(vec3 dir) {
   return c;
 }
 
+// ------------------------------------------------------------------ disk
+// Shakura–Sunyaev accretion disk in the y = 0 plane (task 5). R_IN/R_OUT and
+// the emission formula are pinned by the plan; T_PEAK / DISK_GAIN are its
+// tuning knobs.
+const float R_IN = 3.2;
+const float R_OUT = 20.0;
+const float R_PEAK = 1.35 * R_IN;
+// 7500 (plan range 6000–15000): at 9000 the D⁴-debeammed receding side sits
+// at ~4100 K and reads pale tan after gamma; 7500 puts it at ~3400 K
+// (deep orange) while the beamed peak stays blue-white (~8400 K).
+const float T_PEAK = 7500.0;
+// Tuned (plan suggested ≈ 2.0): at 2.0 the approaching peak ring reaches
+// ~4.8 linear pre-tonemap and gamma lifts even the D⁴-debeammed receding
+// side (~0.1 linear) to mid-gray — the whole disk washed out (observed).
+// 0.35 puts the beamed peak at ~0.8-1.0 pre-tonemap (white-hot core, not a
+// washed plateau) and the receding side at ~0.015 (dim orange).
+const float DISK_GAIN = 0.35;
+
+// Emission of the disk element at pc (in y = 0, cylindrical radius rc),
+// observed along the ray propagation direction vdir (camera → scene).
+vec3 diskEmission(vec3 pc, vec3 vdir, float rc) {
+  // Temperature: g(r) = r^-3/4 · (1 − √(R_IN/r))^1/4, normalized at R_PEAK.
+  float g = pow(rc, -0.75) * pow(1.0 - sqrt(R_IN / rc), 0.25);
+  float gPeak = pow(R_PEAK, -0.75) * pow(1.0 - sqrt(R_IN / R_PEAK), 0.25);
+  float T = T_PEAK * g / gPeak;
+
+  // Keplerian turbulence: the fbm's angular coordinate co-rotates at
+  // ω = r^-3/2 (plan-pinned argument).
+  float phi = atan(pc.z, pc.x);
+  float omega = pow(rc, -1.5);
+  float n = pow(fbm4(vec3(log(rc) * 4.0, (phi - uTime * omega * 6.0) * 2.5, uTime * 0.02)), 1.6);
+  // Wider swing than the plan's 0.55 + 0.9·n (tuning knob): at the narrow
+  // range the azimuthal D⁴ gradient (≈50×) hides the turbulence entirely and
+  // the disk reads as a smooth gradient; 0.25 + 1.5·n gives visible filaments.
+  float bm = 0.25 + 1.5 * n;
+
+  // Edge fade. The descending outer edge is written 1 − smoothstep(...)
+  // because GLSL smoothstep is undefined for edge0 ≥ edge1; the two forms
+  // are identical where defined.
+  float fade = smoothstep(R_IN, R_IN * 1.15, rc) * (1.0 - smoothstep(R_OUT * 0.8, R_OUT, rc));
+  float em = bm * fade * pow(T / T_PEAK, 4.0) * DISK_GAIN;
+
+  // Doppler shift (prograde convention: β ∝ ŷ × p) and gravitational
+  // redshift between the emitter and the camera's radius.
+  vec3 betaV = sqrt(1.0 / rc) * normalize(cross(vec3(0.0, 1.0, 0.0), pc));
+  float gam = 1.0 / sqrt(1.0 - dot(betaV, betaV));
+  vec3 nhat = normalize(-vdir);
+  float dop = 1.0 / (gam * (1.0 - dot(betaV, nhat)));
+  float grav = sqrt((1.0 - 2.0 / rc) / (1.0 - 2.0 / max(length(uCamPos), 2.01)));
+  float gf = dop * grav;
+
+  return blackbody(T * gf) * em * pow(clamp(gf, 0.15, 6.0), 4.0);
+}
+
 // ------------------------------------------------------------------ main
 void main() {
   vec2 p = (2.0 * gl_FragCoord.xy - uResolution) / uResolution.y;
@@ -180,6 +239,8 @@ void main() {
   float L2 = dot(lv, lv);
 
   vec3 color = vec3(0.0);
+  float trans = 1.0; // disk transmittance (task 5)
+  int crossings = 0;
   bool resolved = false;
 
   for (int i = 0; i < 1024; i++) {
@@ -189,12 +250,13 @@ void main() {
     // Doomed photon: b < B_CRIT plunges monotonically (no turning point
     // outside r = 2), so crossing the photon sphere ingoing IS capture —
     // same shadow boundary as r < HORIZON, ~1/3 fewer steps (see header).
+    // Capture keeps any disk emission accumulated in front of it.
     if (r < R_PHOTON && dot(pos, vel) < 0.0) {
       resolved = true;
       break;
     }
     if (r > R_ESC && dot(pos, vel) > 0.0) { // escaped → sample the sky
-      color = starfield(normalize(vel));
+      color += trans * starfield(normalize(vel));
       resolved = true;
       break;
     }
@@ -202,14 +264,34 @@ void main() {
     // Velocity-Verlet (kick-drift-kick), mirror of integratePhoton().
     float h = stepSize(r);
     vec3 a0 = gravAccel(pos, L2);
+    vec3 pPrev = pos;
+    vec3 vPrev = vel;
     vec3 posN = pos + vel * h + 0.5 * a0 * h * h;
     vec3 a1 = gravAccel(posN, L2);
     vel += 0.5 * (a0 + a1) * h;
     pos = posN;
+
+    // Disk-plane crossing (task 5): y = 0 crossed between pPrev and pos.
+    // Interpolate the crossing point/velocity, emit with the current
+    // transmittance, absorb 82% per crossing. Detection is capped at two
+    // crossings (the disk is near-opaque: trans ≤ 0.032 after two) but the
+    // ray keeps integrating to its true fate — breaking here would sample
+    // the sky along a not-yet-escaped direction.
+    if (pPrev.y * pos.y < 0.0 && crossings < 2) {
+      float s = pPrev.y / (pPrev.y - pos.y);
+      vec3 pc = mix(pPrev, pos, s);
+      vec3 vc = mix(vPrev, vel, s);
+      float rc = length(pc.xz);
+      if (rc >= R_IN && rc <= R_OUT) {
+        color += trans * diskEmission(pc, vc, rc);
+        trans *= 0.18;
+        crossings++;
+      }
+    }
   }
 
   // Step budget exhausted (near-critical winding): best-effort sky sample.
-  if (!resolved) color = starfield(normalize(vel));
+  if (!resolved) color += trans * starfield(normalize(vel));
 
   fragColor = vec4(pow(acesTonemap(color), vec3(1.0 / 2.2)), 1.0);
 }
