@@ -99,14 +99,17 @@ vec3 acesTonemap(vec3 x) {
 }
 
 // ------------------------------------------------------------------ stars
-// One star layer: dir·scale tiles the sky into cells; ~18% of cells host one
+// One star layer: dir·scale tiles the sky into cells; ~5% of cells host one
 // star at a random sub-cell offset (kept ≥ 0.2 inside the cell so no
 // neighbour sampling is needed), power-law brightness (many faint, a few
 // bright), temperature tint blue-white ↔ orange. Kernels are pixel-aware
 // (visual-polish design §3): widths are clamped in buffer pixels via pixAng,
 // so stars stay crisp 1–2 px points at any render scale; layers whose cells
 // span too few pixels are gated out entirely instead of speckling (§2).
-vec3 starLayer(vec3 dir, float scale, float pixAng) {
+// 'soft' (0..1) marks wound rays — see starfield(); they widen + dim their
+// cores so the lensed speckle hugging the shadow melts into the soft ring
+// glow (2026-12-17 density/crispness pass, user-chosen "sparse + softened").
+vec3 starLayer(vec3 dir, float scale, float pixAng, float soft) {
   vec3 q = dir * scale;
   vec3 cell = floor(q);
   vec3 f = q - cell;
@@ -122,7 +125,7 @@ vec3 starLayer(vec3 dir, float scale, float pixAng) {
   // vs rExp 48). Grain only comes from sub-pixel cells; ≥2 px cells stay on.
   float gate = smoothstep(1.6, 4.0, cellPx);
 
-  float present = step(0.82, rnd.x); // ~18% of cells
+  float present = step(0.95, rnd.x); // ~5% of cells
   vec3 d = f - (0.2 + 0.6 * rnd);
   float d2 = dot(d, d);
 
@@ -130,10 +133,12 @@ vec3 starLayer(vec3 dir, float scale, float pixAng) {
   // Pixel-aware kernels (design §3): core never below ~1.1 px (floor 0.105
   // cells reproduces the old exp(-45·d²)), halo never above 2.5 px; bright
   // stars get damped halos so they stay points instead of blobs at low res.
-  float sigC = max(0.105, 1.1 / cellPx);
+  // Wound rays (soft → 1) widen the core 4× and dim it 55% so the lensed
+  // speckle hugging the shadow melts into the soft ring glow.
+  float sigC = max(0.105, 1.1 / cellPx) * (1.0 + 3.0 * soft);
   float sigH = min(0.236, 2.5 / cellPx);
   float haloAmp = 0.28 / (1.0 + 0.6 * max(0.0, bright - 1.0));
-  float core = exp(-d2 / (2.0 * sigC * sigC));
+  float core = (1.0 - 0.55 * soft) * exp(-d2 / (2.0 * sigC * sigC));
   float halo = haloAmp * exp(-d2 / (2.0 * sigH * sigH));
   float inten = present * bright * (core + halo) * gate;
 
@@ -189,11 +194,14 @@ vec3 nebula(vec3 dir) {
   return tint * band * n * 0.04;
 }
 
-vec3 starfield(vec3 dir, float pixAng) {
+// Sky sample for an escaping ray. 'soft' comes from the ray's closest
+// approach: rays that wound near the photon sphere (rMin < 3) escape with
+// soft → 1 and get softened star cores; straight rays stay crisp.
+vec3 starfield(vec3 dir, float pixAng, float soft) {
   vec3 c = vec3(0.0);
-  c += starLayer(dir, 60.0, pixAng);
-  c += starLayer(dir, 130.0, pixAng);
-  c += starLayer(dir, 280.0, pixAng);
+  c += starLayer(dir, 60.0, pixAng, soft);
+  c += starLayer(dir, 130.0, pixAng, soft);
+  c += starLayer(dir, 280.0, pixAng, soft);
   c += nebula(dir);
   return c;
 }
@@ -287,11 +295,13 @@ void main() {
   float trans = 1.0; // disk transmittance (task 5)
   int crossings = 0;
   bool resolved = false;
+  float rMin = 1e9; // closest approach; drives wound-ray star softening
 
   for (int i = 0; i < 1024; i++) {
     if (i >= uMaxSteps) break;
 
     float r = length(pos);
+    rMin = min(rMin, r);
     // Doomed photon: b < B_CRIT plunges monotonically (no turning point
     // outside r = 2), so crossing the photon sphere ingoing IS capture —
     // same shadow boundary as r < HORIZON, ~1/3 fewer steps (see header).
@@ -301,7 +311,7 @@ void main() {
       break;
     }
     if (r > R_ESC && dot(pos, vel) > 0.0) { // escaped → sample the sky
-      color += trans * starfield(normalize(vel), pixAng);
+      color += trans * starfield(normalize(vel), pixAng, 1.0 - smoothstep(3.0, 5.0, rMin));
       resolved = true;
       break;
     }
@@ -349,7 +359,7 @@ void main() {
   // here puts unphysical star light inside the shadow and biases self-test
   // check (d) (visual-polish gate diagnosis, 2026-12-17 ledger). Default
   // views keep the best-effort sample — at low quality it IS the ring light.
-  if (!resolved && uMaskFallback < 0.5) color += trans * starfield(normalize(vel), pixAng);
+  if (!resolved && uMaskFallback < 0.5) color += trans * starfield(normalize(vel), pixAng, 1.0 - smoothstep(3.0, 5.0, rMin));
 
   fragColor = vec4(pow(acesTonemap(color), vec3(1.0 / 2.2)), 1.0);
 }
