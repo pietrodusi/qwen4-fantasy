@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createBlackHole } from './blackhole.js';
 
 const canvas = document.getElementById('scene-canvas');
 const overlay = document.getElementById('overlay');
@@ -10,7 +11,7 @@ const selftestEl = document.getElementById('selftest-result');
 //             [0.05, π−0.05], d clamped [6, 60]); θ=0 puts the camera on +Z.
 // ?ui=0       hide #overlay and #fps
 // ?freeze=1   simulation time does not advance
-// ?quality=low  render scale 0.75, uMaxSteps 150 (uniform consumed from task 4)
+// ?quality=low  render scale 0.75, uMaxSteps 250 (uniform consumed from task 4)
 // ?selftest=1   render one frame, run pixel checks, report SELFTEST:PASS/FAIL
 const params = new URLSearchParams(location.search);
 
@@ -35,12 +36,18 @@ const renderScale = lowQuality ? 0.75 : 1;
 // Shared mutable state for later tasks (shader uniforms, sim time).
 const state = {
   time: 0,
-  uMaxSteps: lowQuality ? 150 : 400, // consumed by the black hole shader (task 4)
+  // 250, not the plan's 150: even a radial ray needs 177 steps to reach the
+  // photon sphere from d = 18 under the pinned step rule (measured); 150
+  // leaves every captured ray starved → shadow filled with stars. 250 matches
+  // the design doc's mobile budget (task-4 ledger ruling).
+  uMaxSteps: lowQuality ? 250 : 400,
 };
 
-// Renderer + shader-error diagnostics live at module scope so runSelfTest()
-// (and the error hook below) can reach them.
+// Renderer, camera and shader uniforms live at module scope so runSelfTest()
+// (and the error hook below) can reach them; boot() assigns them.
 let renderer = null;
+let camera = null;
+let bhUniforms = null;
 let shaderError = '';
 
 function reportSelfTest(text) {
@@ -84,19 +91,29 @@ function boot() {
   renderer.setClearColor(0x202028, 1);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
   // Spherical placement: THREE's phi is the polar angle from +Y, theta the
   // azimuth from +Z toward +X — exactly the pinned convention (θ=0 ⇒ +Z side).
   camera.position.setFromSphericalCoords(cam.dist, cam.phi, cam.theta);
   camera.lookAt(0, 0, 0);
 
-  // Placeholder: a bright cube proving the 3D pipeline works.
-  // Replaced by the black hole shader in task 4.
-  const cube = new THREE.Mesh(
-    new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshBasicMaterial({ color: 0xff8040 })
-  );
-  scene.add(cube);
+  // Black hole: fullscreen triangle, per-pixel null-geodesic integration.
+  const bh = createBlackHole(THREE);
+  bhUniforms = bh.uniforms;
+  bhUniforms.uMaxSteps.value = state.uMaxSteps;
+  bhUniforms.uFovScale.value = Math.tan((camera.fov * Math.PI / 180) / 2);
+  scene.add(bh.mesh);
+
+  const _basis = new THREE.Matrix3();
+  const _size = new THREE.Vector2();
+  function syncUniforms() {
+    camera.updateMatrixWorld();
+    bhUniforms.uCamPos.value.copy(camera.position);
+    _basis.setFromMatrix4(camera.matrixWorld);
+    bhUniforms.uCamBasis.value.copy(_basis);
+    renderer.getDrawingBufferSize(_size);
+    bhUniforms.uResolution.value.copy(_size);
+  }
 
   function resize() {
     const w = canvas.clientWidth;
@@ -106,6 +123,7 @@ function boot() {
     renderer.setSize(w, h, false); // CSS owns the display size
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    syncUniforms();
   }
   window.addEventListener('resize', resize);
   resize();
@@ -118,6 +136,7 @@ function boot() {
   if (selftestMode) {
     // Render exactly one frame, then run the checks synchronously in the same
     // task (before the buffer swap) and stop — no RAF continuation.
+    syncUniforms();
     renderer.render(scene, camera);
     runSelfTest();
     return;
@@ -127,8 +146,8 @@ function boot() {
   function frame(t) {
     requestAnimationFrame(frame);
     if (!frozen) state.time = t;
-    cube.rotation.x = state.time * 0.0004;
-    cube.rotation.y = state.time * 0.0006;
+    bhUniforms.uTime.value = state.time * 0.001;
+    syncUniforms();
     renderer.render(scene, camera);
     if (firstFrame) {
       firstFrame = false;
@@ -141,7 +160,8 @@ function boot() {
 // Baseline checks (task 3; extended by tasks 4–6):
 //   (a) shader compiled — the onShaderError override above already reported;
 //   (b) at least one triangle drawn;
-//   (c) image is neither black nor blown out.
+//   (c) image is neither black nor blown out;
+//   (d) shadow radius matches the Schwarzschild theory angle.
 function runSelfTest() {
   if (shaderError) return; // failure already reported by the override
 
@@ -151,10 +171,12 @@ function runSelfTest() {
   const px = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
 
+  const lum = new Float32Array(w * h);
   let sum = 0;
   let max = 0;
-  for (let i = 0; i < px.length; i += 4) {
+  for (let i = 0, j = 0; j < lum.length; i += 4, j++) {
     const l = (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255;
+    lum[j] = l;
     sum += l;
     if (l > max) max = l;
   }
@@ -173,8 +195,109 @@ function runSelfTest() {
     reportSelfTest(`SELFTEST:FAIL maxLum=${max.toFixed(4)} <= 0.4`);
     return;
   }
+
+  // (d) Shadow radius vs theory: march 64 rays outward from the image center
+  // in 1-px steps, take the first pixel with luminance > 0.20, and compare
+  // the median against θ = asin(B_CRIT·√(1−2/d)/d), d = |camera position|.
+  const B_CRIT = 3 * Math.sqrt(3);
+  const dCam = camera.position.length();
+  const theta = Math.asin((B_CRIT * Math.sqrt(1 - 2 / dCam)) / dCam);
+  const rExp = (Math.tan(theta) / bhUniforms.uFovScale.value) * (h / 2);
+
+  const cx = w / 2;
+  const cy = h / 2;
+  const maxR = Math.hypot(cx, cy);
+  const rays = [];
+  for (let k = 0; k < 64; k++) {
+    const a = (2 * Math.PI * k) / 64;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    let rMeas = Infinity;
+    for (let r = 0; r <= maxR; r += 1) {
+      const x = Math.round(cx + ca * r);
+      const y = Math.round(cy + sa * r);
+      if (x < 0 || x >= w || y < 0 || y >= h) break;
+      if (lum[y * w + x] > 0.2) {
+        rMeas = r;
+        break;
+      }
+    }
+    rays.push(rMeas);
+  }
+  const sorted = [...rays].sort((p, q) => p - q);
+  const med = (sorted[31] + sorted[32]) / 2;
+  const relErr = Math.abs(med - rExp) / rExp;
+  const band = rays.filter((r) => r >= 0.75 * rExp && r <= 1.33 * rExp).length;
+
+  let dNote;
+  if (relErr < 0.25 && med < 0.8 * (h / 2)) {
+    dNote = `d:median(med=${med.toFixed(1)},relerr=${relErr.toFixed(3)},rExp=${rExp.toFixed(1)})`;
+  } else if (band >= 32) {
+    // Plan's fallback: median flaky with sparse stars — require ≥ 50% of the
+    // 64 rays to measure within [0.75, 1.33]·rExp.
+    dNote = `d:band(${band}/64,rExp=${rExp.toFixed(1)})`;
+  } else {
+    const cLum = lum[Math.floor(cy) * w + Math.floor(cx)];
+    // Coarse luminance map (ASCII) — this session iterates without eyes on
+    // images; the grid shows where dark regions (shadow) actually are.
+    const GW = 26;
+    const GH = 13;
+    const RAMP = ' .:-=+*#%@';
+    const gridRows = [];
+    for (let gy = 0; gy < GH; gy++) {
+      let row = '';
+      for (let gx = 0; gx < GW; gx++) {
+        let s = 0;
+        let n = 0;
+        for (let y = Math.floor((gy * h) / GH); y < Math.floor(((gy + 1) * h) / GH); y++) {
+          for (let x = Math.floor((gx * w) / GW); x < Math.floor(((gx + 1) * w) / GW); x++) {
+            s += lum[y * w + x];
+            n++;
+          }
+        }
+        row += RAMP[Math.min(9, Math.floor((s / n) * 12))];
+      }
+      gridRows.push(row);
+    }
+    reportSelfTest(
+      `SELFTEST:FAIL shadow med=${med === Infinity ? 'inf' : med.toFixed(1)}` +
+        ` rExp=${rExp.toFixed(1)} relerr=${relErr.toFixed(3)} band=${band}/64` +
+        ` buf=${w}x${h} vp=${window.innerWidth}x${window.innerHeight} centerLum=${cLum.toFixed(3)}` +
+        ` grid=${gridRows.join(' | ')}`
+    );
+    return;
+  }
+
+  // Plan task-4 step-4 metrics, computed on the true drawing buffer (no
+  // window-screenshot strips, exact image center): center-disk mean + 16-bin
+  // radial profile, same definitions as tools/pngstats.mjs. Gate-worthy: they
+  // prove the shadow (inner bins dark) without a PNG round-trip.
+  const centerR = 0.1 * (Math.min(w, h) / 2);
+  const ringS = new Float64Array(16);
+  const ringN = new Float64Array(16);
+  let cS = 0;
+  let cN = 0;
+  for (let y = 0; y < h; y++) {
+    const dy = y + 0.5 - cy;
+    for (let x = 0; x < w; x++) {
+      const dx = x + 0.5 - cx;
+      const l = lum[y * w + x];
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= centerR * centerR) {
+        cS += l;
+        cN++;
+      }
+      const ring = Math.min(15, Math.floor((Math.sqrt(d2) / maxR) * 16));
+      ringS[ring] += l;
+      ringN[ring]++;
+    }
+  }
+  const bins = [];
+  for (let i = 0; i < 16; i++) bins.push((ringN[i] > 0 ? ringS[i] / ringN[i] : 0).toFixed(3));
+
   reportSelfTest(
-    `SELFTEST:PASS tris=${tris} meanLum=${mean.toFixed(4)} maxLum=${max.toFixed(4)}`
+    `SELFTEST:PASS tris=${tris} meanLum=${mean.toFixed(4)} maxLum=${max.toFixed(4)} ` +
+      `c=${(cN > 0 ? cS / cN : 0).toFixed(4)} r=[${bins.join(',')}] buf=${w}x${h} ${dNote}`
   );
 }
 

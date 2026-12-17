@@ -4,8 +4,14 @@
 //
 // Usage:
 //   node tools/shot.mjs [--mode=shot|selftest] [--query=<params, no ?>]
-//                       [--out=<png>] [--size=WxH] [--budget=<virtual ms>]
-//                       [--killafter=<real ms>] [--chrome=<path>]
+//                       [--out=<png>] [--size=WxH] [--crop=WxH]
+//                       [--budget=<virtual ms>] [--killafter=<real ms>]
+//                       [--chrome=<path>]
+//
+// --crop=WxH keeps only the top-left WxH of the captured PNG before stats.
+// Headless Chrome's --window-size screenshot is larger than the layout
+// viewport (measured: 640x360 window → 624x265 viewport), leaving clear-color
+// strips that pollute centering and quadrants; crop to the canvas area.
 //
 // Exit: shot mode → 0 on success (stats JSON on stdout); selftest mode → 0 on
 // SELFTEST:PASS, 1 otherwise.
@@ -110,7 +116,23 @@ try {
   if (!existsSync(outPath)) throw new Error(`chrome produced no ${outPath}`);
   const buf = readFileSync(outPath);
   if (buf.length === 0) throw new Error(`${outPath} is empty`);
-  const img = decodePNG(buf);
+  let img = decodePNG(buf);
+  const cropM = /^(\d+)x(\d+)$/.exec(args.crop ?? '');
+  if (cropM) {
+    const cw = Math.min(img.width, Number(cropM[1]));
+    const ch = Math.min(img.height, Number(cropM[2]));
+    if (cw < img.width || ch < img.height) {
+      const rowBytes = cw * img.channels;
+      const data = new Uint8Array(rowBytes * ch);
+      for (let y = 0; y < ch; y++) {
+        data.set(
+          img.data.subarray(y * img.width * img.channels, y * img.width * img.channels + rowBytes),
+          y * rowBytes
+        );
+      }
+      img = { width: cw, height: ch, channels: img.channels, data };
+    }
+  }
   const stats = imageStats(img);
   console.log(JSON.stringify(stats));
   process.exit(0);
