@@ -39,6 +39,7 @@ uniform float uTime;
 uniform vec2 uResolution; // drawing buffer size, px
 uniform float uFovScale;  // tan(fov / 2)
 uniform int uMaxSteps;
+uniform float uMaskFallback; // self-test: skip the budget-exhaustion sky sample
 
 out vec4 fragColor;
 
@@ -344,7 +345,11 @@ void main() {
   }
 
   // Step budget exhausted (near-critical winding): best-effort sky sample.
-  if (!resolved) color += trans * starfield(normalize(vel), pixAng);
+  // Masked when ?maskfallback=1 (the gate's far-extreme run): painting sky
+  // here puts unphysical star light inside the shadow and biases self-test
+  // check (d) (visual-polish gate diagnosis, 2026-12-17 ledger). Default
+  // views keep the best-effort sample — at low quality it IS the ring light.
+  if (!resolved && uMaskFallback < 0.5) color += trans * starfield(normalize(vel), pixAng);
 
   fragColor = vec4(pow(acesTonemap(color), vec3(1.0 / 2.2)), 1.0);
 }
@@ -369,6 +374,7 @@ export function createBlackHole(THREE) {
     uResolution: { value: new THREE.Vector2(1, 1) },
     uFovScale: { value: Math.tan((50 * Math.PI) / 180 / 2) }, // tan(fov/2), fov = 50
     uMaxSteps: { value: 400 },
+    uMaskFallback: { value: 0 }, // 1 = self-test: no sky at budget exhaustion
   };
 
   const material = new THREE.ShaderMaterial({

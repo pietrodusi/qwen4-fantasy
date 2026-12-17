@@ -114,6 +114,15 @@ function boot() {
   const bh = createBlackHole(THREE);
   bhUniforms = bh.uniforms;
   bhUniforms.uMaxSteps.value = state.uMaxSteps;
+  // Shadow-edge measurement hygiene, scoped per run: &maskfallback=1 (passed
+  // by the gate's far-extreme self-test only) suppresses the
+  // budget-exhaustion sky sample, which paints unphysical star light INSIDE
+  // the shadow there (visual-polish gate diagnosis, 2026-12-17). Not blanket
+  // in self-test mode: at low quality the same fallback light IS the photon
+  // ring for the default views (masking it moved default med 54 -> 148).
+  // Shipped renders never set it.
+  bhUniforms.uMaskFallback.value =
+    selftestMode && params.get('maskfallback') === '1' ? 1 : 0;
   bhUniforms.uFovScale.value = Math.tan((camera.fov * Math.PI / 180) / 2);
   scene.add(bh.mesh);
 
