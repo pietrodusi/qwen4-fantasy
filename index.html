@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#202028">
+<title>Schwarzschild — a real-time black hole</title>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: #202028;
+    font-family: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+    color: #e8e6e3;
+  }
+  #scene-canvas {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100vw;
+    width: 100dvw;
+    height: 100vh;
+    height: 100dvh;
+    touch-action: none;
+  }
+  #overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    padding:
+      calc(env(safe-area-inset-top, 0px) + 14px)
+      calc(env(safe-area-inset-right, 0px) + 18px)
+      0
+      calc(env(safe-area-inset-left, 0px) + 18px);
+    pointer-events: none;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+  }
+  #title {
+    font-size: clamp(1.05rem, 4vw, 1.6rem);
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  #hint {
+    margin-top: 0.35em;
+    font-size: clamp(0.68rem, 2.6vw, 0.85rem);
+    letter-spacing: 0.04em;
+    opacity: 0.62;
+  }
+  #fps {
+    position: fixed;
+    right: calc(env(safe-area-inset-right, 0px) + 12px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+    font-size: clamp(0.62rem, 2.4vw, 0.75rem);
+    opacity: 0.55;
+    pointer-events: none;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+  }
+  #file-warning {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(92vw, 34rem);
+    padding: 1.2em 1.4em;
+    border: 1px solid rgba(232, 230, 227, 0.25);
+    border-radius: 10px;
+    background: rgba(24, 24, 30, 0.95);
+    font-size: clamp(0.8rem, 3vw, 0.95rem);
+    line-height: 1.55;
+  }
+  #file-warning code { color: #ffb27a; }
+  #file-warning a { color: #8ecdf7; }
+  #selftest-result {
+    position: fixed;
+    left: 8px;
+    bottom: 8px;
+    font-size: 10px;
+    opacity: 0;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="scene-canvas"></canvas>
+
+<div id="overlay">
+  <div id="title">Schwarzschild</div>
+  <div id="hint">drag to orbit · scroll to zoom</div>
+</div>
+
+<div id="fps" hidden></div>
+
+<div id="file-warning" hidden>
+  <strong>This page must be served over HTTP.</strong><br>
+  ES modules cannot load from <code>file://</code>. Run
+  <code>node tools/serve.mjs</code> in the project folder, then open
+  <a href="http://localhost:8123">http://localhost:8123</a>.
+</div>
+
+<pre id="selftest-result" hidden></pre>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

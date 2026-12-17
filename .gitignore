@@ -1,0 +1,5 @@
+tools/shots/*
+!tools/shots/hero.png
+node_modules/
+*.log
+.superpowers/
