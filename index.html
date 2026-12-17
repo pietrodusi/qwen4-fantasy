@@ -107,6 +107,16 @@
 
 <pre id="selftest-result" hidden></pre>
 
+<script>
+  // Classic (non-module) script on purpose: under file:// the ES module below
+  // is CORS-blocked before it ever runs, so a check inside main.js can never
+  // fire — this inline script is the only place the warning can be shown.
+  // (main.js keeps its own check as harmless belt-and-suspenders.)
+  if (location.protocol === 'file:') {
+    document.getElementById('file-warning').hidden = false;
+  }
+</script>
+
 <script type="module" src="./js/main.js"></script>
 </body>
 </html>

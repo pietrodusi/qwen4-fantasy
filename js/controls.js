@@ -35,6 +35,9 @@ export function createOrbitControls(THREE, camera, domElement, opts = {}) {
   const clampDist = (d) => Math.min(o.maxDist, Math.max(o.minDist, d));
 
   function onPointerDown(e) {
+    // Right/middle button opens the context menu and must not orbit; touch
+    // and pen report button 0 on contact, so this only gates mouse pointers.
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     // Capture keeps moves flowing when the finger leaves the canvas; if the
     // pointer is already gone (synthetic events, released-between-frames
     // races) the capture is an optimization, not a requirement — never let it

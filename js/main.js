@@ -19,8 +19,13 @@ const params = new URLSearchParams(location.search);
 
 const DEFAULT_CAM = { theta: 0.6, phi: 1.42, dist: 18 };
 function parseCam() {
-  const raw = (params.get('cam') ?? '').split(',').map(Number);
-  if (raw.length !== 3 || raw.some((v) => !Number.isFinite(v))) return { ...DEFAULT_CAM };
+  const parts = (params.get('cam') ?? '').split(',');
+  // Empty components (e.g. "?cam=0.6,1.42,") parse as Number('') = 0 and
+  // would silently clamp into a valid-but-wrong camera; reject the whole
+  // param instead so a typo falls back to the default.
+  if (parts.length !== 3 || parts.some((s) => s.trim() === '')) return { ...DEFAULT_CAM };
+  const raw = parts.map(Number);
+  if (raw.some((v) => !Number.isFinite(v))) return { ...DEFAULT_CAM };
   const [theta, phi, dist] = raw;
   return {
     theta,
@@ -153,6 +158,7 @@ function boot() {
     fpsEl.hidden = true;
   }
   window.addEventListener('keydown', (e) => {
+    if (uiHidden) return; // ?ui=0 hide contract: captures stay UI-free
     if (e.key === 'f' || e.key === 'F') fpsEl.hidden = !fpsEl.hidden;
   });
 

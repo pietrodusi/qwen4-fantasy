@@ -44,8 +44,13 @@ if (!sizeM) {
 const [winW, winH] = [Number(sizeM[1]), Number(sizeM[2])];
 // Budget floor of 10000 virtual ms: at 4000–8000 the DOM/screenshot is taken
 // before the first requestAnimationFrame frame renders (task-1 ledger ruling).
-const budget = Math.max(10000, Number(args.budget ?? 10000));
-const killafter = Number(args.killafter ?? 180000);
+// Garbage args (e.g. --budget=abc) become NaN, which would poison
+// --virtual-time-budget (Chrome CLI error) or setTimeout (instant kill and a
+// confusing "no-marker" FAIL); fall back to the defaults instead.
+const budgetArg = Number(args.budget ?? 10000);
+const killArg = Number(args.killafter ?? 180000);
+const budget = Math.max(10000, Number.isFinite(budgetArg) ? budgetArg : 10000);
+const killafter = Number.isFinite(killArg) ? killArg : 180000;
 
 const CHROME_CANDIDATES = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',

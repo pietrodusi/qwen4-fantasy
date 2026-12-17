@@ -5,6 +5,7 @@
 //         const { port, url, close } = await startServer({ port = 0, root = process.cwd() })
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +21,7 @@ const MIME = {
 
 export async function startServer({ port = 0, root = process.cwd() } = {}) {
   const rootAbs = resolve(root);
+  const rootReal = realpathSync(rootAbs);
 
   const server = createServer(async (req, res) => {
     try {
@@ -28,6 +30,19 @@ export async function startServer({ port = 0, root = process.cwd() } = {}) {
       const filePath = resolve(join(rootAbs, normalize(rel)));
       // Path-traversal guard: the resolved path must stay inside root.
       if (filePath !== rootAbs && !filePath.startsWith(rootAbs + sep)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+      // Symlink guard: a link inside root pointing outside must not be served
+      // either (matters because the server binds all interfaces — see below).
+      let real = null;
+      try {
+        real = realpathSync(filePath);
+      } catch {
+        /* missing file: readFile below yields the 404 */
+      }
+      if (real !== null && real !== rootReal && !real.startsWith(rootReal + sep)) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Forbidden');
         return;
@@ -44,7 +59,11 @@ export async function startServer({ port = 0, root = process.cwd() } = {}) {
 
   await new Promise((ok, fail) => {
     server.once('error', fail);
-    server.listen(port, '127.0.0.1', ok);
+    // All interfaces, not just loopback: the README promises phones on the
+    // same network can open the page (plan task-7 interface). Content is
+    // static, read-only and traversal/symlink-guarded; accept the LAN
+    // exposure on trusted networks or firewall the port yourself.
+    server.listen(port, '0.0.0.0', ok);
   });
 
   return {

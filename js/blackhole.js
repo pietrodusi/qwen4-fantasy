@@ -156,9 +156,14 @@ float fbm4(vec3 x) {
 
 // 4-octave fbm over dir·2.5, modulated by a galactic band. Peak ≈ 0.03
 // linear, band-averaged mean ≈ 0.003 — total nebula contribution to mean
-// luminance stays far below the 0.02 budget.
+// luminance stays far below the plan's 0.02 budget (design-time measurement;
+// the runtime self-test bounds total output via meanLum/maxLum, not the
+// nebula in isolation).
 vec3 nebula(vec3 dir) {
-  const vec3 bandNormal = normalize(vec3(0.3, 0.85, -0.4));
+  // Precomputed normalize(vec3(0.3, 0.85, -0.4)): ESSL 3.00 const initializers
+  // must be constant expressions and built-in function calls there are a
+  // cross-driver gray area; a literal removes the doubt at zero visual cost.
+  const vec3 bandNormal = vec3(0.304212, 0.861934, -0.405616);
   float band = exp(-pow(dot(dir, bandNormal) * 5.0, 2.0));
   float n = fbm4(dir * 2.5);
   vec3 tint = mix(vec3(0.35, 0.45, 0.75), vec3(0.75, 0.5, 0.35), n);
@@ -200,11 +205,19 @@ vec3 diskEmission(vec3 pc, vec3 vdir, float rc) {
   float gPeak = pow(R_PEAK, -0.75) * pow(1.0 - sqrt(R_IN / R_PEAK), 0.25);
   float T = T_PEAK * g / gPeak;
 
-  // Keplerian turbulence: the fbm's angular coordinate co-rotates at
-  // ω = r^-3/2 (plan-pinned argument).
+  // Keplerian turbulence: co-rotates at ω = r^-3/2 (plan-pinned argument).
+  // The angular coordinate is embedded on a circle, (cos, sin)·2.5, instead
+  // of the plan's raw atan phi: phi wraps at +-pi, so a raw-phi fbm input
+  // jumps 2*pi*2.5 at the phi = pi meridian — a visible brightness step in
+  // the filaments (verified in a seam-check shot at cam=4.71,1.1,16, where
+  // the near side shows an uncorrelated noise jump at world -X). The circle
+  // keeps the noise continuous and periodic in phi at the same per-radian
+  // feature scale (radius 2.5); the plan's slow z-axis drift (uTime*0.02) is
+  // dropped because differential rotation already animates the pattern.
   float phi = atan(pc.z, pc.x);
   float omega = pow(rc, -1.5);
-  float n = pow(fbm4(vec3(log(rc) * 4.0, (phi - uTime * omega * 6.0) * 2.5, uTime * 0.02)), 1.6);
+  float phiT = phi - uTime * omega * 6.0;
+  float n = pow(fbm4(vec3(log(rc) * 4.0, cos(phiT) * 2.5, sin(phiT) * 2.5)), 1.6);
   // Wider swing than the plan's 0.55 + 0.9·n (tuning knob): at the narrow
   // range the azimuthal D⁴ gradient (≈50×) hides the turbulence entirely and
   // the disk reads as a smooth gradient; 0.25 + 1.5·n gives visible filaments.

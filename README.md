@@ -93,7 +93,8 @@ js/main.js              boot, render loop, URL params, self-test, perf scaling
 js/controls.js          pointer/touch/wheel orbit + pinch zoom + auto-orbit
 js/blackhole.js         fullscreen-triangle ShaderMaterial + all GLSL
 js/geodesic.js          JS reference integrator (Node-testable mirror of GLSL math)
-vendor/three.module.js  three.js 0.187.0 ESM
+vendor/three.module.js  three.js 0.187.0 ESM (imports three.core.js below)
+vendor/three.core.js    three.js 0.187.0 core (required runtime file)
 tools/serve.mjs         zero-dependency static server
 tools/shot.mjs          headless render harness (screenshot or self-test)
 tools/pngstats.mjs      minimal PNG decoder + image stats
@@ -112,8 +113,9 @@ All commands run from the repo root; every one must pass.
 ```
 node --test "tests/*.test.mjs"
 ```
-Physics core in plain Node: weak-field deflection within 2% of `2M/b` at
-`b = 200 M`; capture/escape boundary pinned at `b_crit × 0.99 / × 1.01`;
+Physics core in plain Node: weak-field deflection within 2% of
+`4M/b + (15π/4)(M/b)²` at `b = 200 M`; capture/escape boundary pinned at
+`b_crit × 0.99 / × 1.01`;
 angular momentum conserved to < 1%; orbit stays planar to < 0.5%.
 
 ```
