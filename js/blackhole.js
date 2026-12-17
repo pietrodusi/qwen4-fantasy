@@ -296,10 +296,11 @@ void main() {
 
     // Disk-plane crossing (task 5): y = 0 crossed between pPrev and pos.
     // Interpolate the crossing point/velocity, emit with the current
-    // transmittance, absorb 82% per crossing. Detection is capped at two
-    // crossings (the disk is near-opaque: trans ≤ 0.032 after two) but the
-    // ray keeps integrating to its true fate — breaking here would sample
-    // the sky along a not-yet-escaped direction.
+    // transmittance, absorb up to 82% per crossing with an edge-faded
+    // opacity (visual-polish design §6). Detection is capped at two
+    // crossings (the disk is near-opaque at mid radii) but the ray keeps
+    // integrating to its true fate — breaking here would sample the sky
+    // along a not-yet-escaped direction.
     if (pPrev.y * pos.y < 0.0 && crossings < 2) {
       float s = pPrev.y / (pPrev.y - pos.y);
       vec3 pc = mix(pPrev, pos, s);
@@ -307,7 +308,15 @@ void main() {
       float rc = length(pc.xz);
       if (rc >= R_IN && rc <= R_OUT) {
         color += trans * diskEmission(pc, vc, rc);
-        trans *= 0.18;
+        // Opacity fades with the disk edge instead of stepping (design §6):
+        // a hard 82% cut at every crossing projects the rc=R_OUT circle as
+        // a seam band when zoomed out (user screenshot 2026-12-17;
+        // reproduced headless at ?cam=0.6,1.42,60). Mid-disk stays
+        // near-opaque (op≈1 ⇒ same 82% loss); only the edges become
+        // gradual. Outer fade widened 0.8→0.55 of R_OUT (deliberate look
+        // choice, design §6).
+        float op = smoothstep(R_IN, R_IN * 1.15, rc) * (1.0 - smoothstep(R_OUT * 0.55, R_OUT, rc));
+        trans *= 1.0 - 0.82 * op;
         crossings++;
       }
     }
