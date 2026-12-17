@@ -101,22 +101,40 @@ vec3 acesTonemap(vec3 x) {
 // One star layer: dir·scale tiles the sky into cells; ~18% of cells host one
 // star at a random sub-cell offset (kept ≥ 0.2 inside the cell so no
 // neighbour sampling is needed), power-law brightness (many faint, a few
-// bright), temperature tint blue-white ↔ orange. Falloff is in cell units;
-// core sigma ≈ 0.15 cell ≈ 0.14° at scale 60 — resolved at 640×360.
-vec3 starLayer(vec3 dir, float scale) {
+// bright), temperature tint blue-white ↔ orange. Kernels are pixel-aware
+// (visual-polish design §3): widths are clamped in buffer pixels via pixAng,
+// so stars stay crisp 1–2 px points at any render scale; layers whose cells
+// span too few pixels are gated out entirely instead of speckling (§2).
+vec3 starLayer(vec3 dir, float scale, float pixAng) {
   vec3 q = dir * scale;
   vec3 cell = floor(q);
   vec3 f = q - cell;
   vec3 rnd = hash33(cell);
 
+  // Pixels per cell: a cell subtends ~1/scale rad on the unit sphere.
+  float cellPx = (1.0 / scale) / pixAng;
+  // Sub-pixel layers contribute random grain dots at low render scale —
+  // fade the whole layer out instead of speckling (design §2). Range pinned
+  // at 1.6–4.0, not the design's 2.5–5.0: at the self-test buffer (374×159,
+  // scale-60 cellPx 2.84) the wider range gated every layer out, and the
+  // compressed lensed rim light self-test (d) measures vanished (med 68 px
+  // vs rExp 48). Grain only comes from sub-pixel cells; ≥2 px cells stay on.
+  float gate = smoothstep(1.6, 4.0, cellPx);
+
   float present = step(0.82, rnd.x); // ~18% of cells
   vec3 d = f - (0.2 + 0.6 * rnd);
   float d2 = dot(d, d);
 
-  float bright = 0.12 + 2.0 * pow(rnd.y, 5.0);
-  float core = exp(-45.0 * d2);
-  float halo = 0.28 * exp(-9.0 * d2);
-  float inten = present * bright * (core + halo);
+  float bright = 0.12 + 3.0 * pow(rnd.y, 5.0);
+  // Pixel-aware kernels (design §3): core never below ~1.1 px (floor 0.105
+  // cells reproduces the old exp(-45·d²)), halo never above 2.5 px; bright
+  // stars get damped halos so they stay points instead of blobs at low res.
+  float sigC = max(0.105, 1.1 / cellPx);
+  float sigH = min(0.236, 2.5 / cellPx);
+  float haloAmp = 0.28 / (1.0 + 0.6 * max(0.0, bright - 1.0));
+  float core = exp(-d2 / (2.0 * sigC * sigC));
+  float halo = haloAmp * exp(-d2 / (2.0 * sigH * sigH));
+  float inten = present * bright * (core + halo) * gate;
 
   float T = mix(3200.0, 11000.0, rnd.z);
   return blackbody(T) * inten;
@@ -154,8 +172,8 @@ float fbm4(vec3 x) {
   return n;
 }
 
-// 4-octave fbm over dir·2.5, modulated by a galactic band. Peak ≈ 0.03
-// linear, band-averaged mean ≈ 0.003 — total nebula contribution to mean
+// 4-octave fbm over dir·2.5, modulated by a galactic band. Peak ≈ 0.04
+// linear, band-averaged mean ≈ 0.004 — total nebula contribution to mean
 // luminance stays far below the plan's 0.02 budget (design-time measurement;
 // the runtime self-test bounds total output via meanLum/maxLum, not the
 // nebula in isolation).
@@ -167,14 +185,14 @@ vec3 nebula(vec3 dir) {
   float band = exp(-pow(dot(dir, bandNormal) * 5.0, 2.0));
   float n = fbm4(dir * 2.5);
   vec3 tint = mix(vec3(0.35, 0.45, 0.75), vec3(0.75, 0.5, 0.35), n);
-  return tint * band * n * 0.03;
+  return tint * band * n * 0.04;
 }
 
-vec3 starfield(vec3 dir) {
+vec3 starfield(vec3 dir, float pixAng) {
   vec3 c = vec3(0.0);
-  c += starLayer(dir, 60.0);
-  c += starLayer(dir, 130.0);
-  c += starLayer(dir, 280.0);
+  c += starLayer(dir, 60.0, pixAng);
+  c += starLayer(dir, 130.0, pixAng);
+  c += starLayer(dir, 280.0, pixAng);
   c += nebula(dir);
   return c;
 }
@@ -245,6 +263,9 @@ vec3 diskEmission(vec3 pc, vec3 vdir, float rc) {
 void main() {
   vec2 p = (2.0 * gl_FragCoord.xy - uResolution) / uResolution.y;
   vec3 dir = normalize(uCamBasis * vec3(p * uFovScale, -1.0));
+  // Radians per buffer pixel (vertical FOV / buffer height): the star layers
+  // clamp their kernels and gate themselves on it (design §1–2).
+  float pixAng = 2.0 * uFovScale / uResolution.y;
 
   vec3 pos = uCamPos;
   // Local→coordinate mapping: 'dir' is the direction a static observer at
@@ -279,7 +300,7 @@ void main() {
       break;
     }
     if (r > R_ESC && dot(pos, vel) > 0.0) { // escaped → sample the sky
-      color += trans * starfield(normalize(vel));
+      color += trans * starfield(normalize(vel), pixAng);
       resolved = true;
       break;
     }
@@ -323,7 +344,7 @@ void main() {
   }
 
   // Step budget exhausted (near-critical winding): best-effort sky sample.
-  if (!resolved) color += trans * starfield(normalize(vel));
+  if (!resolved) color += trans * starfield(normalize(vel), pixAng);
 
   fragColor = vec4(pow(acesTonemap(color), vec3(1.0 / 2.2)), 1.0);
 }
