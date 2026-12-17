@@ -1,8 +1,11 @@
 # Visual polish pass — design (2026-12-17)
 
-Status: approved approach (shader tuning pass), pending human approval of this doc.
-Companion open item: "strange shadow at the ring border" — user screenshot pending;
-its fix is scoped separately once identified (see Ring border, below).
+Status: approved and implemented (shader tuning pass; tasks 1–3 of
+docs/superpowers/plans/2026-12-17-visual-polish.md, branch `visual-polish`).
+Companion open item "strange shadow at the ring border": resolved — user
+screenshot received 2026-12-17, cause identified (the hard 82% absorption
+step at every disk-plane crossing projects the rc=R_OUT circle as a seam
+band when zoomed out), fix shipped per §6 below (edge-faded opacity profile).
 
 ## Intent and why
 

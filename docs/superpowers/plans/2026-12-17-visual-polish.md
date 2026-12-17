@@ -40,11 +40,11 @@ Failure modes the spec implies but no single task's checks exercise; each is pin
 - Consumes: nothing (first task).
 - Produces: unchanged shader interface; later tasks and the gate treat this as the new baseline.
 
-- [ ] **Step 1: Baseline evidence**
+- [x] **Step 1: Baseline evidence**
 
 The "before" shot already exists: `tools/shots/live-seam-a.png` (360×720×3 mobile emulation, `?ui=0&debug=1&cam=0.6,1.42,60` — horizontal dark band with grain below the shadow). Open it and confirm it shows the seam before editing.
 
-- [ ] **Step 2: Replace the hard absorption step with a fade profile**
+- [x] **Step 2: Replace the hard absorption step with a fade profile**
 
 In the crossing block of `main()`, keep the rc range test and emission line, and replace `trans *= 0.18;` with (design §6):
 
@@ -61,22 +61,22 @@ trans *= 1.0 - 0.82 * op;
 
 Do not touch `color += trans * diskEmission(...)`, the `crossings < 2` cap, or `diskEmission` itself (its emission fade already uses `R_OUT * 0.8`).
 
-- [ ] **Step 3: Self-test at the default camera**
+- [x] **Step 3: Self-test at the default camera**
 
 Run: `node tools/shot.mjs --mode=selftest --query="selftest=1&ui=0&freeze=1" --killafter=300000`
 Expected: `SELFTEST:PASS ...` with check (e) executed (L/R ≥ 1.25; was 2.75) and meanLum still ≈ 0.15–0.19.
 
-- [ ] **Step 4: Seam-view shot, compare against the before shot**
+- [x] **Step 4: Seam-view shot, compare against the before shot**
 
 Run: `node tools/shot.mjs --query="ui=0&freeze=1&quality=low&cam=0.6,1.42,60" --size=390x844 --out=tools/shots/seam-after.png --killafter=540000`
 Expected: exit 0. View `tools/shots/seam-after.png` next to `tools/shots/live-seam-a.png`: the abrupt horizontal dark band below the shadow is replaced by a gradual dimming; no hard edge anywhere along the disk's outer projection.
 
-- [ ] **Step 5: Regression tests**
+- [x] **Step 5: Regression tests**
 
 Run: `node --test "tests/*.test.mjs"`
 Expected: 4/4 pass (physics untouched — regression guard only).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add js/blackhole.js
@@ -94,7 +94,7 @@ git commit -m "shader: fade disk absorption with the edge profile (fixes zoomed-
 - Consumes: Task 1's shader state (same file).
 - Produces: `starLayer(vec3 dir, float scale, float pixAng) -> vec3` and `starfield(vec3 dir, float pixAng) -> vec3`; both call sites in `main()` pass `pixAng`. No JS/uniform interface changes (`uResolution` and `uFovScale` already exist).
 
-- [ ] **Step 1: Pixel-aware, gated `starLayer`**
+- [x] **Step 1: Pixel-aware, gated `starLayer`**
 
 Change the signature to take `pixAng` (radians per buffer pixel) and replace the body between the hash and the temperature lines with (design §2–4):
 
@@ -123,32 +123,32 @@ float inten = present * bright * (core + halo) * gate;
 
 Keep the `present`/`d`/`d2` lines and the trailing temperature/return lines unchanged. Update the function's header comment: kernels are pixel-aware, layers gate on cell size; the old "core sigma ≈ 0.15 cell ≈ 0.14°" sentence is superseded.
 
-- [ ] **Step 2: Thread `pixAng` through `starfield` and `main`**
+- [x] **Step 2: Thread `pixAng` through `starfield` and `main`**
 
 - `starfield` becomes `vec3 starfield(vec3 dir, float pixAng)` and passes it to all three `starLayer` calls (scales 60, 130, 280 unchanged).
 - In `main()`, right after `dir` is computed, add: `float pixAng = 2.0 * uFovScale / uResolution.y;` (design §1).
 - Update both call sites — the escape branch (`color += trans * starfield(normalize(vel), pixAng);`) and the step-budget fallback (`if (!resolved) color += trans * starfield(normalize(vel), pixAng);`).
 
-- [ ] **Step 3: Nebula lift**
+- [x] **Step 3: Nebula lift**
 
 In `nebula()`, change the final gain `0.03` → `0.04` (design §5) and update the comment's "band-averaged mean ≈ 0.003" to ≈ 0.004.
 
-- [ ] **Step 4: Self-test at the default camera**
+- [x] **Step 4: Self-test at the default camera**
 
 Run: `node tools/shot.mjs --mode=selftest --query="selftest=1&ui=0&freeze=1" --killafter=300000`
 Expected: `SELFTEST:PASS`; meanLum still inside (0.004, 0.95) with plenty of margin (was 0.178); (d) median or band fallback still passes; (e) executed.
 
-- [ ] **Step 5: Before/after shots at full and low quality**
+- [x] **Step 5: Before/after shots at full and low quality**
 
 Run: `node tools/shot.mjs --query="ui=0&freeze=1" --size=960x540 --out=tools/shots/stars-after-full.png --killafter=540000; node tools/shot.mjs --query="ui=0&freeze=1&quality=low" --size=960x540 --out=tools/shots/stars-after-low.png --killafter=540000`
 Expected: exit 0 both. View both next to `tools/shots/diag-stars-full.png` and `tools/shots/diag-stars-low.png` (before): stars read as crisp 1–2 px points (no soft blobs), the grain-speckle texture is gone at low quality, sky is not washed out, a few visibly brighter anchor stars remain.
 
-- [ ] **Step 6: Regression tests**
+- [x] **Step 6: Regression tests**
 
 Run: `node --test "tests/*.test.mjs"`
 Expected: 4/4 pass.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add js/blackhole.js
@@ -168,23 +168,23 @@ git commit -m "shader: pixel-aware star kernels, per-layer resolution gating, ne
 - Consumes: Tasks 1–2 final shader state.
 - Produces: committed hero + docs; nothing downstream.
 
-- [ ] **Step 1: Full gate re-run**
+- [x] **Step 1: Full gate re-run**
 
 Run: `& 'C:\Program Files\Git\bin\bash.exe' '.superpowers/sdd/2026-12-17-black-hole/task-6-controls-check.sh'` (from the repo root; capture output to `.superpowers/sdd/2026-12-17-black-hole/visualpass-tests.log`)
 Expected: `GATE6:PASS` — all five self-tests PASS (default e ≥ 1.25, pole d:skipped, far relerr ≤ 0.05, rotated e executed, mobile 390×844 PASS), determinism byte-identical, node tests 4/4. If (d) or (e) regressed, diagnose before proceeding — do not relax thresholds.
 
-- [ ] **Step 2: User's exact view, live mobile emulation**
+- [x] **Step 2: User's exact view, live mobile emulation**
 
 Using chrome-devtools MCP on the running dev server (start `node tools/serve.mjs 8123` in background if needed): navigate pageId 1 to `http://127.0.0.1:8123/?ui=0&debug=1&cam=0.6,1.42,60`, emulate viewport `360x720x3,mobile,touch`, wait for frames, screenshot to `tools/shots/live-seam-after.png`; then navigate to the default view (`?ui=0`), emulate `390x844x3,mobile,touch`, screenshot to `tools/shots/live-mobile-after.png`.
 Expected: no horizontal seam band anywhere; stars crisp at renderScale 0.6. Compare `live-seam-after.png` against `live-seam-a.png` (before).
 Shimmer check (design goal): on the animated default view (no `freeze=1`), take two screenshots ~2 s apart; star positions/brightness must be stable between frames (the gating and kernels are static per direction — any visible flicker means a regression).
 
-- [ ] **Step 3: Re-capture the hero shot**
+- [x] **Step 3: Re-capture the hero shot**
 
 Run: `node tools/shot.mjs --query="ui=0&freeze=1&cam=0.6,1.42,18" --size=1280x720 --out=tools/shots/hero.png --killafter=600000`
 Expected: exit 0; stats meanLum inside (0.02, 0.9) (was 0.1780), centerMeanLum < 0.02, quadrant L/R clearly > 1 (Doppler), radial profile dark-center → bright-rim → decay. The old hero predates this shader pass; replace it so the README face matches shipped code.
 
-- [ ] **Step 4: Update docs**
+- [x] **Step 4: Update docs**
 
 - `docs/superpowers/specs/2026-12-17-visual-polish-design.md`: replace the two status lines at the top — approach approved and implemented; the companion open item (ring-border seam) is resolved by Design §6 (user screenshot received, cause identified, fix shipped).
 - `.superpowers/sdd/2026-12-17-black-hole/progress.md`: append a "Visual pass" entry — cause of the seam (hard absorption step at rc ∈ [R_IN, R_OUT] projecting as a band when zoomed out), the fix (fade-profile opacity + star tuning), and the verification numbers from Steps 1–3 (gate exit, e/d values, hero stats).
