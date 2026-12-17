@@ -65,16 +65,33 @@ All changes in `js/blackhole.js` GLSL unless noted.
    their temperature tint stays as-is (blue-white ↔ orange).
 5. **Nebula lift.** Gain `0.03 → 0.04`; band-averaged mean rises ≈0.003→0.004,
    far inside the plan's 0.02 nebula budget and the self-test meanLum bound.
-6. **Ring border (pending).** Not designed yet: held for the user screenshot.
-   Leading candidates once identified: smoothing the step-budget-exhausted fallback
-   (js/blackhole.js `if (!resolved)` sky sample) and softening the double-crossing
-   absorption wedge near the rim. Will be added as an amendment to this doc.
+6. **Ring-border seam: disk-edge absorption fade (amendment 2026-12-17, user
+   screenshot + code read).** The disk's emission fades smoothly at R_IN/R_OUT, but
+   transmittance is a hard step: any ray crossing the y=0 plane with
+   `R_IN ≤ rc ≤ R_OUT` loses 82% of the background sky at once
+   (js/blackhole.js, crossing block: `trans *= 0.18` inside the rc range test).
+   Zoomed out, the rc=R_OUT circle projects as a wide near-horizontal curve across
+   the frame, so the absorption edge reads as a hard seam band below the shadow
+   (reproduced headless at ?cam=0.6,1.42,60 mobile: dark band at the predicted
+   position; user's screenshot shows the same band with grain inside it). Fix: make
+   the per-crossing opacity proportional to a fade profile —
+   `op = smoothstep(R_IN, R_IN*1.15, rc) * (1 - smoothstep(R_OUT*0.55, R_OUT, rc))`
+   and `trans *= 1 - 0.82*op` — so absorption fades with the disk edge instead of
+   stepping. The widened outer fade (0.8→0.55 of R_OUT) is a deliberate look
+   choice: real disks fade gradually; it also softens the visibility edge.
+   Physics unchanged: the disk stays near-opaque at mid radii (op≈1 → same 82%
+   loss there); only the edges become gradual.
+7. **Grain inside the band** is handled by item 2 (per-layer resolution gating):
+   the sub-pixel star layers stop contributing random dots at low render scale.
 
 ## Verification
 
 - Headless shots, full quality and `quality=low`, 960×540: star cores crisp, no
   grain, sky not washed out; compare against `tools/shots/diag-stars-*.png`
   (before) captured 2026-12-17.
+- User's view (`?cam=0.6,1.42,60`, mobile emulation 360×720×3): the horizontal
+  seam band below the shadow is gone, disk edge reads as a gradual fade; compare
+  against `tools/shots/live-seam-a.png` (before).
 - Live MCP mobile emulation 390×844×3: crisp stars at renderScale 0.6.
 - Gate re-run (`task-6-controls-check.sh`): all self-tests PASS, determinism intact.
 - `node --test "tests/*.test.mjs"` 4/4 (physics untouched, regression check).
