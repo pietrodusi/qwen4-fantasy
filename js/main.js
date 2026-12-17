@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createBlackHole } from './blackhole.js';
+import { createOrbitControls } from './controls.js';
 
 const canvas = document.getElementById('scene-canvas');
 const overlay = document.getElementById('overlay');
@@ -10,7 +11,8 @@ const selftestEl = document.getElementById('selftest-result');
 // ?cam=θ,φ,d  camera spherical coords (defaults 0.6, 1.42, 18; φ clamped
 //             [0.05, π−0.05], d clamped [6, 60]); θ=0 puts the camera on +Z.
 // ?ui=0       hide #overlay and #fps
-// ?freeze=1   simulation time does not advance
+// ?freeze=1   simulation time does not advance (also disables auto-orbit —
+//             deterministic captures; task-6 ledger ruling)
 // ?quality=low  render scale 0.75, uMaxSteps 250 (uniform consumed from task 4)
 // ?selftest=1   render one frame, run pixel checks, report SELFTEST:PASS/FAIL
 const params = new URLSearchParams(location.search);
@@ -31,7 +33,13 @@ const uiHidden = params.get('ui') === '0';
 const frozen = params.get('freeze') === '1';
 const lowQuality = params.get('quality') === 'low';
 const selftestMode = params.get('selftest') === '1';
-const renderScale = lowQuality ? 0.75 : 1;
+
+// Task 6 mobile defaults: coarse pointer or narrow viewport ⇒ weaker GPU
+// budget. ?quality=low still overrides the scale; the step count stays 250
+// for both (task-4 ledger ruling — the plan's 150 measured insufficient).
+const isMobile = matchMedia('(pointer: coarse)').matches || window.innerWidth < 700;
+const targetScale = lowQuality ? 0.75 : isMobile ? 0.6 : 1;
+let renderScale = targetScale;
 
 // Shared mutable state for later tasks (shader uniforms, sim time).
 const state = {
@@ -40,7 +48,7 @@ const state = {
   // photon sphere from d = 18 under the pinned step rule (measured); 150
   // leaves every captured ray starved → shadow filled with stars. 250 matches
   // the design doc's mobile budget (task-4 ledger ruling).
-  uMaxSteps: lowQuality ? 250 : 400,
+  uMaxSteps: lowQuality || isMobile ? 250 : 400,
 };
 
 // Renderer, camera and shader uniforms live at module scope so runSelfTest()
@@ -115,23 +123,38 @@ function boot() {
     bhUniforms.uResolution.value.copy(_size);
   }
 
-  function resize() {
+  // CSS owns the display size; the drawing buffer is scaled by renderScale
+  // (task 6 dynamic resolution) on top of the device-pixel-ratio cap.
+  function applySize() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (w === 0 || h === 0) return;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * renderScale);
-    renderer.setSize(w, h, false); // CSS owns the display size
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    renderer.setSize(w * renderScale, h * renderScale, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     syncUniforms();
   }
-  window.addEventListener('resize', resize);
-  resize();
+  window.addEventListener('resize', applySize);
+  applySize();
+
+  // Orbit / touch / wheel controls (task 6). freeze=1 disables auto-orbit so
+  // headless captures stay deterministic (virtual time would otherwise accrue
+  // idle seconds and drift theta between runs) — task-6 ledger ruling.
+  const controls = createOrbitControls(THREE, camera, canvas, {
+    autoOrbitSpeed: frozen ? 0 : 0.03,
+  });
+  // ?debug=1 exposes live handles for headless interaction verification
+  // (task 6 MCP check); normal mode never sets it.
+  if (params.get('debug') === '1') window.__bh = { camera, controls, state };
 
   if (uiHidden) {
     overlay.hidden = true;
     fpsEl.hidden = true;
   }
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'f' || e.key === 'F') fpsEl.hidden = !fpsEl.hidden;
+  });
 
   if (selftestMode) {
     // Render exactly one frame, then run the checks synchronously in the same
@@ -143,25 +166,93 @@ function boot() {
   }
 
   let firstFrame = true;
+  let rafId = 0;
+  let lastT = -1;
+  // Dynamic resolution (plan task 6): EMA of frame dt (α = 0.1). Sustained
+  // slowness sheds resolution; sustained headroom grows it back, never past
+  // targetScale. freeze=1 pins renderScale: headless virtual time measured
+  // neutral (dt ≈ 16.7 ms) at 468×198/250 steps, but SwiftShader's real cost
+  // at hero size (1280×720, 400 steps) is unverified to stay in the band —
+  // pinning makes captures bit-identical by construction (same ruling family
+  // as freeze disabling auto-orbit).
+  let emaDt = 16.7;
+  let slowRun = 0;
+  let fastRun = 0;
+  let fpsFrames = 0;
+  let fpsClock = 0;
+
   function frame(t) {
-    requestAnimationFrame(frame);
-    if (!frozen) state.time = t;
+    rafId = requestAnimationFrame(frame);
+    const dt = lastT < 0 ? 1 / 60 : Math.min(0.05, (t - lastT) * 0.001);
+    lastT = t;
+
+    controls.update(dt); // before uniform sync: camera may have moved
+    // Time accumulates (not absolute RAF t), so a hidden-tab pause never
+    // teleports the turbulence phase on return.
+    if (!frozen) state.time += dt * 1000;
     bhUniforms.uTime.value = state.time * 0.001;
+
+    if (!frozen) {
+      emaDt += (dt * 1000 - emaDt) * 0.1;
+      if (emaDt > 22) {
+        fastRun = 0;
+        if (++slowRun >= 60 && renderScale > 0.4) {
+          renderScale = Math.max(0.4, renderScale * 0.85);
+          applySize();
+          slowRun = 0;
+        }
+      } else if (emaDt < 12) {
+        slowRun = 0;
+        if (++fastRun >= 120 && renderScale < targetScale) {
+          renderScale = Math.min(targetScale, renderScale * 1.1);
+          applySize();
+          fastRun = 0;
+        }
+      } else {
+        slowRun = 0;
+        fastRun = 0;
+      }
+    }
+
     syncUniforms();
     renderer.render(scene, camera);
+
+    fpsFrames++;
+    fpsClock += dt;
+    if (fpsClock >= 0.25) {
+      fpsEl.textContent =
+        `${Math.round(fpsFrames / fpsClock)} fps · scale ${renderScale.toFixed(2)}`;
+      fpsFrames = 0;
+      fpsClock = 0;
+    }
+
     if (firstFrame) {
       firstFrame = false;
       reportSelfTest(`THREE:PASS rev=${THREE.REVISION}`);
     }
   }
-  requestAnimationFrame(frame);
+
+  // Pause the loop while the tab is hidden; resume with a fresh clock so the
+  // first frame back has a normal dt instead of a visibility-span jump.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    } else if (rafId === 0) {
+      lastT = -1;
+      rafId = requestAnimationFrame(frame);
+    }
+  });
+
+  rafId = requestAnimationFrame(frame);
 }
 
 // Baseline checks (task 3; extended by tasks 4–6):
 //   (a) shader compiled — the onShaderError override above already reported;
 //   (b) at least one triangle drawn;
 //   (c) image is neither black nor blown out;
-//   (d) shadow radius matches the Schwarzschild theory angle;
+//   (d) shadow radius matches the Schwarzschild theory angle (skipped when
+//       the shadow fills the frame — nothing measurable there);
 //   (e) Doppler asymmetry — left half of the frame brighter than right
 //       (prograde disk), gated on |ĉ·ŷ| ≤ 0.5 (face-on views have no
 //       left/right asymmetry; task-5 ledger ruling).
@@ -233,7 +324,15 @@ function runSelfTest() {
   const band = rays.filter((r) => r >= 0.75 * rExp && r <= 1.33 * rExp).length;
 
   let dNote;
-  if (relErr < 0.25 && med < 0.8 * (h / 2)) {
+  if (rExp >= 0.75 * (h / 2)) {
+    // Shadow fills the frame (near-horizon cameras: rExp 202 px vs h/2 = 99
+    // at d = 6.2) — "first bright pixel" would measure disk light in front
+    // of the shadow, not its edge. Unmeasurable ⇒ honest skip, not a pass
+    // via a misleading median. Threshold + marker per the task 5→6 ledger
+    // ruling; the plan's pole case predates this geometry and could never
+    // pass (d) as written (pre-fix edge 231 px).
+    dNote = 'd:skipped(shadow fills frame)';
+  } else if (relErr < 0.25 && med < 0.8 * (h / 2)) {
     dNote = `d:median(med=${med.toFixed(1)},relerr=${relErr.toFixed(3)},rExp=${rExp.toFixed(1)})`;
   } else if (band >= 32) {
     // Plan's fallback: median flaky with sparse stars — require ≥ 50% of the

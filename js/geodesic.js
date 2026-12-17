@@ -6,7 +6,10 @@
 // into the radial equation of motion; the tangential component vanishes
 // identically (angular-momentum conservation), so the acceleration is purely
 // radial. This module is the unit-testable twin of the GLSL integrator in
-// task 4 — any change here must be mirrored there (and vice versa).
+// task 4 — any change here must be mirrored there (and vice versa). The twin
+// covers the integrator only: v0 here is a coordinate velocity, while the
+// renderer maps each pixel's locally-measured direction to one via the
+// tangential stretch tan β = tan α/√(1−2/r0) (see js/blackhole.js main()).
 
 export const M = 1;
 export const HORIZON = 2 * M;

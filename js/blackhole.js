@@ -234,7 +234,17 @@ void main() {
   vec3 dir = normalize(uCamBasis * vec3(p * uFovScale, -1.0));
 
   vec3 pos = uCamPos;
-  vec3 vel = dir;
+  // Local→coordinate mapping: 'dir' is the direction a static observer at
+  // r0 = |uCamPos| measures (camera basis is orthonormal), i.e. the local
+  // angle α with sin α = b·√(1−2/r0)/r0. The geodesic ODE below integrates
+  // coordinate velocity, whose tangential component is larger by 1/√(1−2/r0)
+  // (tan β = tan α/√(1−2/r0)); feeding dir unwrapped would over-size the
+  // shadow (5.8% at d=18, 12.8% at d=6.2 — task-6 probe). The ODE is
+  // invariant under scaling v (x̃(λ)=x(sλ)), so no renormalization.
+  float r0 = length(pos);
+  vec3 rHat = pos / r0;
+  vec3 radial = dot(dir, rHat) * rHat;
+  vec3 vel = radial + (dir - radial) / sqrt(1.0 - 2.0 / r0);
   vec3 lv = cross(pos, vel);
   float L2 = dot(lv, lv);
 
